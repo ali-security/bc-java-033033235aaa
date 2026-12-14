@@ -7,6 +7,7 @@ import java.io.ObjectOutputStream;
 import java.math.BigInteger;
 import java.security.AlgorithmParameterGenerator;
 import java.security.AlgorithmParameters;
+import java.security.InvalidKeyException;
 import java.security.Key;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -814,6 +815,64 @@ public class DHTest
         }
     }
 
+    private void testInvalidPeerKey()
+        throws Exception
+    {
+        // A peer DH public value outside [2, p-2] (0, 1, p-1, p, ...) confines the shared secret to a
+        // trivially small set, so KeyAgreement must refuse it.
+        KeyFactory kFact = KeyFactory.getInstance("DH", "BC");
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("DH", "BC");
+
+        keyGen.initialize(new DHParameterSpec(p512, g512));
+
+        KeyPair kp = keyGen.generateKeyPair();
+
+        BigInteger one = BigInteger.valueOf(1);
+        BigInteger[] weakValues = new BigInteger[]{ BigInteger.valueOf(0), one, p512.subtract(one), p512,
+            p512.add(one), one.negate() };
+
+        for (int i = 0; i != weakValues.length; i++)
+        {
+            Key weakPub = kFact.generatePublic(new DHPublicKeySpec(weakValues[i], p512, g512));
+
+            KeyAgreement agreement = KeyAgreement.getInstance("DH", "BC");
+
+            agreement.init(kp.getPrivate());
+
+            try
+            {
+                agreement.doPhase(weakPub, true);
+                fail("KeyAgreement accepted weak public value " + weakValues[i]);
+            }
+            catch (InvalidKeyException e)
+            {
+                isTrue("wrong message: " + e.getMessage(), "Invalid DH PublicKey".equals(e.getMessage()));
+            }
+        }
+
+        // An in-range peer value of small order (46 has order 3 modulo 103) met by a private value
+        // that is a multiple of that order gives a shared key of 1, which must be refused too.
+        BigInteger p = BigInteger.valueOf(103);
+        BigInteger g = BigInteger.valueOf(2);
+
+        Key priv = kFact.generatePrivate(new DHPrivateKeySpec(BigInteger.valueOf(6), p, g));
+        Key smallOrderPub = kFact.generatePublic(new DHPublicKeySpec(BigInteger.valueOf(46), p, g));
+
+        KeyAgreement agreement = KeyAgreement.getInstance("DH", "BC");
+
+        agreement.init(priv);
+
+        try
+        {
+            agreement.doPhase(smallOrderPub, true);
+            fail("KeyAgreement accepted a shared key of 1");
+        }
+        catch (InvalidKeyException e)
+        {
+            isTrue("wrong message: " + e.getMessage(), "Shared key can't be 1".equals(e.getMessage()));
+        }
+    }
+
     private void testEnc()
         throws Exception
     {
@@ -982,6 +1041,7 @@ public class DHTest
         testDESAndDESede(g768, p768);
         testInitialise();
         testSmallSecret();
+        testInvalidPeerKey();
         testConfig();
     }
 
